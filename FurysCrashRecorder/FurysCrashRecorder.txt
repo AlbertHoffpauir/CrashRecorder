@@ -1,0 +1,9 @@
+## Title: |cA08CFFFury's Crash Recorder|r |c8A86B0v2026.12.15.01|r
+## Description: Private test addon. Keeps a small running record of what the game was doing, so a crash can be looked at afterwards. Delete it when the test is over.
+## Author: Furyous
+## Version: 2026.12.15.01
+## AddOnVersion: 2026121501
+## APIVersion: 101051 101052
+## SavedVariables: FurysCrashRecorder_SV
+
+FurysCrashRecorder.lua
