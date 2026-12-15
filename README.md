@@ -1,10 +1,12 @@
 # Fury's Crash Recorder
 
-This addon's code was written with the assistance of an AI coding assistant (Claude by Anthropic), working from my designs and instructions. I test it in game on my own characters, and I maintain it. Please report any problem in the Issues tab.
+This addon's code was written with the assistance of an AI coding assistant (Claude by Anthropic), working from my designs and instructions. I test it in game on my own characters.
 
-A small flight recorder for The Elder Scrolls Online. I wrote it as a test tool while hunting game crashes. It is not on ESOUI or Minion.
+A small flight recorder for The Elder Scrolls Online. I wrote it as a test tool while hunting game crashes.
 
-Current version: **2026.12.15.01**.
+**This is for my own use and is not supported.** It is shared as is, in case it helps someone else. It is not on ESOUI or Minion, and I don't take requests or bug reports for it.
+
+Current version: **2026.12.15.02**.
 
 ## What it does
 

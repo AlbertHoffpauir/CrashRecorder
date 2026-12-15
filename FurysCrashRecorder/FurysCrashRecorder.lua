@@ -1,10 +1,10 @@
--- Fury's Crash Recorder (private test addon, not for release).
+-- Fury's Crash Recorder (made for my own use, shared as is, not supported; not on ESOUI).
 -- A flight recorder: it keeps a small record of what the game was doing and asks the game to
 -- write that record to disk about once a minute, so the record survives a crash to desktop.
 -- One saved file for the whole PC (FurysCrashRecorder_SV), read afterwards from outside the game.
 
 local NAME = "FurysCrashRecorder"
-local VERSION = "2026.12.15.01"
+local VERSION = "2026.12.15.02"
 
 local KEEP_SESSIONS = 6      -- sessions kept in the file
 local KEEP_SAMPLES = 90      -- one-minute lines kept per session
