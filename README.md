@@ -1,0 +1,2 @@
+# CrashRecorder
+ESO Crash Recorder 
