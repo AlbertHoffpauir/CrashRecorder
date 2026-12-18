@@ -4,7 +4,7 @@
 -- One saved file for the whole PC (FurysCrashRecorder_SV), read afterwards from outside the game.
 
 local NAME = "FurysCrashRecorder"
-local VERSION = "2026.12.15.02"
+local VERSION = "2026.12.16.01"
 
 local KEEP_SESSIONS = 6      -- sessions kept in the file
 local KEEP_SAMPLES = 90      -- one-minute lines kept per session
@@ -29,7 +29,9 @@ local minute = { bag = 0, loot = 0 }
 ------------------------------------------------------------------------------
 
 local PASSIVE = { ["combat start"] = true, ["combat end"] = true, ["died"] = true, ["Lua error"] = true,
-    ["in world"] = true, ["loading screen"] = true }
+    ["in world"] = true, ["loading screen"] = true, ["bag change"] = true, ["loot"] = true }
+-- 2026.12.16.01: bag changes and loot are passive too. Items can change in the backpack with nobody
+-- at the keyboard, and seven of them 3 minutes before an idle kick made that kick read as a crash.
 local lastX, lastY, lastZ, lastHeading
 
 -- 2026.12.15.01: when the game sends you to the login screen for being idle, it closes what was
@@ -215,9 +217,16 @@ local function Start()
                 still = before.longStill
             end
             before.stillAtEnd = still
+            -- 2026.12.16.01: the record holds a loading screen newer than the recorder's last save
+            -- request, so the game wrote the file itself while closing the session in an orderly
+            -- way. A crash to desktop does not do that: the game sent you out (timeout, disconnect).
+            local orderly = before.loading and before.loading > (before.saveAsked or 0)
             if still >= AFK_S then
                 before.endGuess = "afk"
                 text = string.format("Crash Recorder: the session before this one ended without a logout, quit or reload, but you had not moved or clicked for %d minutes. That looks like an AFK timeout, not a crash.", math.floor(still / 60))
+            elseif orderly then
+                before.endGuess = "closed"
+                text = "Crash Recorder: the session before this one ended without a logout, quit or reload, but the game closed it in an orderly way. That looks like a disconnect or a kick to the login screen, not a crash."
             else
                 before.endGuess = "crash"
                 text = "Crash Recorder: the session before this one ended without a logout, quit or reload while you were playing. That looks like a crash. Its last minutes are saved."

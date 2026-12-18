@@ -1,8 +1,8 @@
-## Title: |cA08CFFFury's Crash Recorder|r |c8A86B0v2026.12.15.02|r
+## Title: |cA08CFFFury's Crash Recorder|r |c8A86B0v2026.12.16.01|r
 ## Description: Keeps a small running record of what the game was doing, so a crash can be looked at afterwards. Made for my own use and shared as is: not supported.
 ## Author: Furyous
-## Version: 2026.12.15.02
-## AddOnVersion: 2026121502
+## Version: 2026.12.16.01
+## AddOnVersion: 2026121601
 ## APIVersion: 101051 101052
 ## SavedVariables: FurysCrashRecorder_SV
 

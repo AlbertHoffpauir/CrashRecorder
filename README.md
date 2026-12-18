@@ -6,7 +6,7 @@ A small flight recorder for The Elder Scrolls Online. I wrote it as a test tool 
 
 **This is for my own use and is not supported.** It is shared as is, in case it helps someone else. It is not on ESOUI or Minion, and I don't take requests or bug reports for it.
 
-Current version: **2026.12.15.02**.
+Current version: **2026.12.16.01**.
 
 ## What it does
 
