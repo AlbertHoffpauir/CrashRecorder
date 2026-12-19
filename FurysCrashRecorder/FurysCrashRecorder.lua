@@ -4,7 +4,7 @@
 -- One saved file for the whole PC (FurysCrashRecorder_SV), read afterwards from outside the game.
 
 local NAME = "FurysCrashRecorder"
-local VERSION = "2026.12.16.01"
+local VERSION = "2026.12.19.01"
 
 local KEEP_SESSIONS = 6      -- sessions kept in the file
 local KEEP_SAMPLES = 90      -- one-minute lines kept per session
@@ -14,7 +14,9 @@ local SAMPLE_MS = 60 * 1000
 local SAVE_MS = 60 * 1000
 local JOIN_S = 3             -- the same thing again within this long is counted on one trail line
 local ACTIVE_MS = 10 * 1000  -- how often it looks whether you moved or turned the camera
-local AFK_S = 12 * 60        -- still for this long at the last save: the end is read as an AFK timeout
+-- 2026.12.19.01: any end without a logout after 19 minutes still is the idle timeout (Albert's rule).
+-- The record is saved once a minute, so at the last save that is 18 minutes or more.
+local AFK_S = 18 * 60        -- still for this long at the last save: the end is read as an AFK timeout
 local KICK_S = 5             -- a loading screen this soon after a long still time ends: the timeout itself
 
 local SV, S                  -- whole file, this session
