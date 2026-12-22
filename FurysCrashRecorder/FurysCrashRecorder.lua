@@ -4,7 +4,7 @@
 -- One saved file for the whole PC (FurysCrashRecorder_SV), read afterwards from outside the game.
 
 local NAME = "FurysCrashRecorder"
-local VERSION = "2026.12.19.01"
+local VERSION = "2026.12.21.01"
 
 local KEEP_SESSIONS = 6      -- sessions kept in the file
 local KEEP_SAMPLES = 90      -- one-minute lines kept per session
@@ -172,7 +172,9 @@ local function Listen()
         local errors = S.errors
         if #errors < KEEP_ERRORS then errors[#errors + 1] = { t = GetTimeStamp(), text = string.sub(tostring(text), 1, 400) } end
         Trail("Lua error", string.sub(tostring(text), 1, 80))
-        Save()
+        -- 2026.12.21.01: an error that repeats every frame asked for a save every frame.
+        local now = GetTimeStamp()
+        if now - (S.saveAsked or 0) >= 5 then Save() end
     end)
     SCENE_MANAGER:RegisterCallback("SceneStateChanged", function(scene, _, newState)
         if newState == SCENE_SHOWN then Trail("window", scene:GetName()) end
@@ -180,6 +182,8 @@ local function Listen()
     -- A logout, quit or reload is a clean end; anything else that ends a session is not.
     ZO_PreHook("Logout", function() S.ended = "logout" Trail("logout") Save() end)
     ZO_PreHook("Quit", function() S.ended = "quit" Trail("quit") Save() end)
+    -- 2026.12.21.01: a cancelled logout or quit is no longer a clean end.
+    ZO_PreHook("CancelLogout", function() if S.ended == "logout" or S.ended == "quit" then S.ended = nil Trail("logout cancelled") Save() end end)
     ZO_PreHook("ReloadUI", function() S.ended = "reload" Trail("reload") end)
     EM:RegisterForEvent(NAME, EVENT_GLOBAL_MOUSE_DOWN, Active)
     EM:RegisterForEvent(NAME, EVENT_NEW_MOVEMENT_IN_UI_MODE, Active)
