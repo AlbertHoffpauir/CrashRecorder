@@ -11,11 +11,11 @@ Current version: **2026.12.21.01**.
 ## What it does
 
 - Keeps a short running record of the session: one line a minute (zone, frame rate, ping, Lua memory, item changes) and the last 60 things that happened (banks, crafting stations, windows, loading screens, Lua errors).
-- Asks the game to write that record to disk about once a minute, so it is still there after a crash to desktop.
+- Asks the game about once a minute to write that record to disk. The game decides when it really writes, so after a crash to desktop the record ends at the last write: the minutes before are there, the very last ones may not be. The chat line at your next login says where the record ends.
 - At your next login, tells you in chat when the session before did not end with a logout, quit or reload, and whether that looks like a crash or an AFK timeout.
 - `/crashrec` shows that it is running.
 
-It keeps the last six sessions in `SavedVariables\FurysCrashRecorder.lua`. That file holds your account and character names, so look through it before you share it with anyone.
+It keeps the last six sessions, and on top of those the last five that looked like a crash, in `SavedVariables\FurysCrashRecorder.lua`. That file holds your account and character names, so look through it before you share it with anyone.
 
 ## Install
 

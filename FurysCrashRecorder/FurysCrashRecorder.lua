@@ -1,12 +1,15 @@
 -- Fury's Crash Recorder (made for my own use, shared as is, not supported; not on ESOUI).
--- A flight recorder: it keeps a small record of what the game was doing and asks the game to
--- write that record to disk about once a minute, so the record survives a crash to desktop.
+-- A flight recorder: it keeps a small record of what the game was doing and asks the game, about
+-- once a minute, to write that record to disk. The game decides when it really writes (it can be
+-- minutes later, and nothing tells an addon that it did), so after a crash to desktop the record
+-- ends at the game's last write: the slow picture is there, the very last minutes may not be.
 -- One saved file for the whole PC (FurysCrashRecorder_SV), read afterwards from outside the game.
 
 local NAME = "FurysCrashRecorder"
-local VERSION = "2026.12.21.01"
+local VERSION = "2026.12.23.01"
 
 local KEEP_SESSIONS = 6      -- sessions kept in the file
+local KEEP_CRASHES = 5       -- 2026.12.23.01: sessions that look like a crash kept on top of those
 local KEEP_SAMPLES = 90      -- one-minute lines kept per session
 local KEEP_TRAIL = 60        -- "what happened last" entries kept per session
 local KEEP_ERRORS = 15
@@ -15,7 +18,7 @@ local SAVE_MS = 60 * 1000
 local JOIN_S = 3             -- the same thing again within this long is counted on one trail line
 local ACTIVE_MS = 10 * 1000  -- how often it looks whether you moved or turned the camera
 -- 2026.12.19.01: any end without a logout after 19 minutes still is the idle timeout (Albert's rule).
--- The record is saved once a minute, so at the last save that is 18 minutes or more.
+-- A save is asked for once a minute, so at the last one asked that is 18 minutes or more.
 local AFK_S = 18 * 60        -- still for this long at the last save: the end is read as an AFK timeout
 local KICK_S = 5             -- a loading screen this soon after a long still time ends: the timeout itself
 
@@ -180,10 +183,13 @@ local function Listen()
         if newState == SCENE_SHOWN then Trail("window", scene:GetName()) end
     end)
     -- A logout, quit or reload is a clean end; anything else that ends a session is not.
-    ZO_PreHook("Logout", function() S.ended = "logout" Trail("logout") Save() end)
-    ZO_PreHook("Quit", function() S.ended = "quit" Trail("quit") Save() end)
+    -- 2026.12.23.01: these run after the game's own function (SecurePostHook), so an error here
+    -- can never keep you from logging out. ReloadUI stays in front: whether addon code still runs
+    -- after that call is not known.
+    SecurePostHook("Logout", function() S.ended = "logout" Trail("logout") Save() end)
+    SecurePostHook("Quit", function() S.ended = "quit" Trail("quit") Save() end)
     -- 2026.12.21.01: a cancelled logout or quit is no longer a clean end.
-    ZO_PreHook("CancelLogout", function() if S.ended == "logout" or S.ended == "quit" then S.ended = nil Trail("logout cancelled") Save() end end)
+    SecurePostHook("CancelLogout", function() if S.ended == "logout" or S.ended == "quit" then S.ended = nil Trail("logout cancelled") Save() end end)
     ZO_PreHook("ReloadUI", function() S.ended = "reload" Trail("reload") end)
     EM:RegisterForEvent(NAME, EVENT_GLOBAL_MOUSE_DOWN, Active)
     EM:RegisterForEvent(NAME, EVENT_NEW_MOVEMENT_IN_UI_MODE, Active)
@@ -207,13 +213,30 @@ local function Start()
         samples = {}, trail = {}, errors = {},
     }
     sessions[#sessions + 1] = S
-    while #sessions > KEEP_SESSIONS do table.remove(sessions, 1) end
+    -- 2026.12.23.01: a session that looks like a crash is not pushed out by six ordinary logins
+    -- any more. The newest KEEP_CRASHES of them stay on top of the newest KEEP_SESSIONS others.
+    local crashes, others = 0, 0
+    for i = #sessions, 1, -1 do
+        local session = sessions[i]
+        if session.endGuess == "crash" then
+            crashes = crashes + 1
+            if crashes > KEEP_CRASHES then table.remove(sessions, i) end
+        else
+            others = others + 1
+            if others > KEEP_SESSIONS then table.remove(sessions, i) end
+        end
+    end
     Listen()
     SLASH_COMMANDS["/crashrec"] = Slash
     if before and not before.ended then
         S.afterUnclean = true
         -- 2026.12.13.01: crash or AFK timeout, from how long you had been still at its last save.
-        local text = "Crash Recorder: the session before this one did not end with a logout, quit or reload. Its last minutes are saved."
+        -- 2026.12.23.01: says where the record really ends instead of "its last minutes are saved"
+        local lastLine = before.samples and before.samples[#before.samples]
+        local lastTrail = before.trail and before.trail[#before.trail]
+        local endsAt = math.max(before.saveAsked or 0, lastLine and lastLine.t or 0, lastTrail and lastTrail.t or 0, before.start or 0)
+        local ends = string.format(" The record ends at %s.", os.date("%H:%M", endsAt))
+        local text = "Crash Recorder: the session before this one did not end with a logout, quit or reload." .. ends
         if before.lastActive then
             local still = (before.saveAsked or before.lastActive) - before.lastActive
             if still < 0 then still = 0 end
@@ -235,7 +258,7 @@ local function Start()
                 text = "Crash Recorder: the session before this one ended without a logout, quit or reload, but the game closed it in an orderly way. That looks like a disconnect or a kick to the login screen, not a crash."
             else
                 before.endGuess = "crash"
-                text = "Crash Recorder: the session before this one ended without a logout, quit or reload while you were playing. That looks like a crash. Its last minutes are saved."
+                text = "Crash Recorder: the session before this one ended without a logout, quit or reload while you were playing. That looks like a crash." .. ends .. " What happened after that was not written to disk."
             end
         end
         zo_callLater(function() d("|cFFC857" .. text .. "|r") end, 8000)
