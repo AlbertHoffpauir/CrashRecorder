@@ -6,15 +6,20 @@
 -- One saved file for the whole PC (FurysCrashRecorder_SV), read afterwards from outside the game.
 
 local NAME = "FurysCrashRecorder"
-local VERSION = "2026.12.23.01"
+local VERSION = "2026.12.23.02"
 
 local KEEP_SESSIONS = 6      -- sessions kept in the file
 local KEEP_CRASHES = 5       -- 2026.12.23.01: sessions that look like a crash kept on top of those
 local KEEP_SAMPLES = 90      -- one-minute lines kept per session
 local KEEP_TRAIL = 60        -- "what happened last" entries kept per session
 local KEEP_ERRORS = 15
+local KEEP_FREEZES = 40
 local SAMPLE_MS = 60 * 1000
 local SAVE_MS = 60 * 1000
+local FREEZE_MS = 1000       -- a stop this long is written down
+local QUIET_MS = 2000        -- so is a silence this long in a busy fight
+local CAUGHT_MS = 250        -- fight events are counted this long after a stop
+local BUSY_EVENTS = 20       -- fight events a second that make a silence worth noting
 local JOIN_S = 3             -- the same thing again within this long is counted on one trail line
 local ACTIVE_MS = 10 * 1000  -- how often it looks whether you moved or turned the camera
 -- 2026.12.19.01: any end without a logout after 19 minutes still is the idle timeout (Albert's rule).
@@ -34,7 +39,7 @@ local minute = { bag = 0, loot = 0 }
 ------------------------------------------------------------------------------
 
 local PASSIVE = { ["combat start"] = true, ["combat end"] = true, ["died"] = true, ["Lua error"] = true,
-    ["in world"] = true, ["loading screen"] = true, ["bag change"] = true, ["loot"] = true }
+    ["in world"] = true, ["loading screen"] = true, ["bag change"] = true, ["loot"] = true, ["freeze"] = true }
 -- 2026.12.16.01: bag changes and loot are passive too. Items can change in the backpack with nobody
 -- at the keyboard, and seven of them 3 minutes before an idle kick made that kick read as a crash.
 local lastX, lastY, lastZ, lastHeading
@@ -118,6 +123,84 @@ local function Save()
     GetAddOnManager():RequestAddOnSavedVariablesPrioritySave(NAME)
 end
 
+-- Freezes. No frame for a second: the game itself stopped ("game"). Frames went on but a busy
+-- fight sent nothing for two: the connection or the server went quiet ("connection").
+
+local lastFrame, lastMB          -- nil until the first frame after a loading screen
+local fightEvents, seenEvents = 0, 0
+local lastNews, busy             -- nil outside a fight
+local countStart, countFrom
+local caughtUp                   -- the freeze whose held-back events are being counted
+
+local function OnFightEvent()
+    fightEvents = fightEvents + 1
+end
+
+local function StartCount(now)
+    lastNews, countStart, countFrom = now, now, fightEvents
+end
+
+local function WatchFight(inCombat)
+    EVENT_MANAGER:UnregisterForEvent(NAME .. "Fight", EVENT_COMBAT_EVENT)
+    lastNews, busy = nil, false
+    if not inCombat then return end
+    EVENT_MANAGER:RegisterForEvent(NAME .. "Fight", EVENT_COMBAT_EVENT, OnFightEvent)
+    StartCount(GetGameTimeMilliseconds())
+end
+
+local function FinishFreeze()
+    caughtUp.entry.caught = fightEvents - caughtUp.from
+    caughtUp = nil
+    if GetTimeStamp() - (S.saveAsked or 0) >= 5 then Save() end
+end
+
+local function NoteFreeze(kind, ms, now, mb)
+    if caughtUp then FinishFreeze() end
+    local freezes = S.freezes
+    local entry = {
+        t = GetTimeStamp(), ms = ms, kind = kind,
+        zone = GetUnitZone("player"), combat = IsUnitInCombat("player"),
+        ping = GetLatency(), luaMB = math.floor(mb), luaMBBefore = math.floor(lastMB),
+    }
+    freezes[#freezes + 1] = entry
+    if #freezes > KEEP_FREEZES then table.remove(freezes, 1) end
+    Trail("freeze", kind)
+    caughtUp = { entry = entry, from = seenEvents, till = now + CAUGHT_MS }
+end
+
+local function OnNews(now, mb)
+    local quiet = now - lastNews
+    if busy and quiet >= QUIET_MS then
+        NoteFreeze("connection", quiet, now, mb)
+        StartCount(now)
+        return
+    end
+    lastNews = now
+    if now - countStart < 1000 then return end
+    busy = fightEvents - countFrom >= BUSY_EVENTS
+    StartCount(now)
+end
+
+local function OnFrame()
+    local now, mb = GetGameTimeMilliseconds(), collectgarbage("count") / 1024
+    if lastFrame and now - lastFrame >= FREEZE_MS then
+        NoteFreeze("game", now - lastFrame, now, mb)
+        if lastNews then StartCount(now) end
+    elseif lastNews and fightEvents ~= seenEvents then
+        OnNews(now, mb)
+    end
+    if caughtUp and now >= caughtUp.till then FinishFreeze() end
+    lastFrame, lastMB, seenEvents = now, mb, fightEvents
+end
+
+local function LastFreezeText()
+    local last = S.freezes[#S.freezes]
+    if not last then return "No freezes." end
+    local what = last.kind == "game" and "the game stopped" or "the connection went quiet"
+    return string.format("Freezes: %d, the last one at %s for %s seconds (%s).",
+        #S.freezes, os.date("%H:%M:%S", last.t), tostring(math.floor(last.ms / 100) / 10), what)
+end
+
 ------------------------------------------------------------------------------
 -- /crashrec: is it running
 ------------------------------------------------------------------------------
@@ -125,6 +208,7 @@ end
 local function Slash()
     d(string.format("Crash Recorder %s. This session: %d minute lines, %d trail entries, %d Lua errors. Last moved or clicked %d seconds ago.",
         VERSION, #S.samples, #S.trail, #S.errors, GetTimeStamp() - (S.lastActive or S.start)))
+    d(LastFreezeText())
 end
 
 ------------------------------------------------------------------------------
@@ -136,15 +220,23 @@ local function Listen()
     EM:RegisterForEvent(NAME, EVENT_PLAYER_ACTIVATED, function(_, initial)
         S.ended = nil
         S.loading = nil
+        lastFrame = nil
+        WatchFight(IsUnitInCombat("player"))
+        EM:RegisterForUpdate(NAME .. "Freeze", 0, OnFrame)
         Trail("in world", GetUnitZone("player"))
         Save()
     end)
     EM:RegisterForEvent(NAME, EVENT_PLAYER_DEACTIVATED, function()
         lastX = nil   -- a new place: the first look after the load is not a move
+        EM:UnregisterForUpdate(NAME .. "Freeze")
+        WatchFight(false)
         S.loading = GetTimeStamp()
         Trail("loading screen", GetUnitZone("player"))
     end)
-    EM:RegisterForEvent(NAME, EVENT_PLAYER_COMBAT_STATE, function(_, inCombat) Trail(inCombat and "combat start" or "combat end") end)
+    EM:RegisterForEvent(NAME, EVENT_PLAYER_COMBAT_STATE, function(_, inCombat)
+        Trail(inCombat and "combat start" or "combat end")
+        WatchFight(inCombat)
+    end)
     EM:RegisterForEvent(NAME, EVENT_OPEN_BANK, function(_, bag) Trail("bank open", bag) end)
     EM:RegisterForEvent(NAME, EVENT_CLOSE_BANK, function() Trail("bank closed") end)
     EM:RegisterForEvent(NAME, EVENT_OPEN_GUILD_BANK, function() Trail("guild bank open") end)
@@ -210,7 +302,7 @@ local function Start()
         account = GetDisplayName(), character = GetUnitName("player"),
         lastActive = GetTimeStamp(),
         up = math.floor(GetGameTimeSeconds()),
-        samples = {}, trail = {}, errors = {},
+        samples = {}, trail = {}, errors = {}, freezes = {},
     }
     sessions[#sessions + 1] = S
     -- 2026.12.23.01: a session that looks like a crash is not pushed out by six ordinary logins
