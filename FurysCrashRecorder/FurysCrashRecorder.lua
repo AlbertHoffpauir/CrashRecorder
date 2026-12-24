@@ -1,15 +1,12 @@
--- Fury's Crash Recorder (made for my own use, shared as is, not supported; not on ESOUI).
--- A flight recorder: it keeps a small record of what the game was doing and asks the game, about
--- once a minute, to write that record to disk. The game decides when it really writes (it can be
--- minutes later, and nothing tells an addon that it did), so after a crash to desktop the record
--- ends at the game's last write: the slow picture is there, the very last minutes may not be.
--- One saved file for the whole PC (FurysCrashRecorder_SV), read afterwards from outside the game.
+-- Fury's Crash Recorder: a flight recorder that asks the game once a minute to write its record.
+-- The game decides when it really writes, so after a crash the very last minutes may be missing.
+-- How it reads the end of a session: docs/CODE-NOTES.md.
 
 local NAME = "FurysCrashRecorder"
-local VERSION = "2026.12.23.02"
+local VERSION = "2026.12.24.01"
 
 local KEEP_SESSIONS = 6      -- sessions kept in the file
-local KEEP_CRASHES = 5       -- 2026.12.23.01: sessions that look like a crash kept on top of those
+local KEEP_CRASHES = 5       -- sessions that look like a crash, kept on top of those
 local KEEP_SAMPLES = 90      -- one-minute lines kept per session
 local KEEP_TRAIL = 60        -- "what happened last" entries kept per session
 local KEEP_ERRORS = 15
@@ -22,33 +19,22 @@ local CAUGHT_MS = 250        -- fight events are counted this long after a stop
 local BUSY_EVENTS = 20       -- fight events a second that make a silence worth noting
 local JOIN_S = 3             -- the same thing again within this long is counted on one trail line
 local ACTIVE_MS = 10 * 1000  -- how often it looks whether you moved or turned the camera
--- 2026.12.19.01: any end without a logout after 19 minutes still is the idle timeout (Albert's rule).
--- A save is asked for once a minute, so at the last one asked that is 18 minutes or more.
+-- The idle timeout comes after 19 minutes still; saves come once a minute, so 18 at the last one.
 local AFK_S = 18 * 60        -- still for this long at the last save: the end is read as an AFK timeout
 local KICK_S = 5             -- a loading screen this soon after a long still time ends: the timeout itself
+local SAVE_GAP_S = 5         -- a freeze or an error asks for a save at most this often
+local NOTICE_DELAY_MS = 8000
+local NOTICE = ZO_ColorDef:New("FFC857")
 
 local SV, S                  -- whole file, this session
 local minute = { bag = 0, loot = 0 }
 
-------------------------------------------------------------------------------
--- 2026.12.13.01: were you at the keyboard
--- The game sends you to the login screen after a long time without input, and that end looked
--- like a crash in the record (no logout, quit or reload). The recorder now notes the last moment
--- you did something: moved, turned the camera, clicked, or opened or used something. Things
--- that happen to a character nobody is playing (a fight starting, dying, a Lua error) don't count.
-------------------------------------------------------------------------------
-
+-- Were you at the keyboard: things that happen to a character nobody plays don't count.
 local PASSIVE = { ["combat start"] = true, ["combat end"] = true, ["died"] = true, ["Lua error"] = true,
     ["in world"] = true, ["loading screen"] = true, ["bag change"] = true, ["loot"] = true, ["freeze"] = true }
--- 2026.12.16.01: bag changes and loot are passive too. Items can change in the backpack with nobody
--- at the keyboard, and seven of them 3 minutes before an idle kick made that kick read as a crash.
 local lastX, lastY, lastZ, lastHeading
 
--- 2026.12.15.01: when the game sends you to the login screen for being idle, it closes what was
--- open (a bank, a window) first, and those closings counted as you doing something, so the still
--- time read zero and the end was called a crash. Now, when something marks you active after a
--- long still time, that still time is remembered. If the session then ends at a loading screen
--- within a few seconds, the next start reads it as the timeout.
+-- The idle kick closes open windows first, which looks like input: keep the long still time it ended.
 local function MarkActive(now)
     local still = now - (S.lastActive or S.start)
     if still >= AFK_S then
@@ -71,9 +57,7 @@ local function LookForMovement()
     end
 end
 
-------------------------------------------------------------------------------
 -- The trail: the last things that happened
-------------------------------------------------------------------------------
 
 local function Trail(what, detail)
     if not S then return end
@@ -90,14 +74,7 @@ local function Trail(what, detail)
     if #trail > KEEP_TRAIL then table.remove(trail, 1) end
 end
 
--- 2026.12.11.02: the recorder no longer counts created controls and animations per addon. To
--- count them it had put its own function in front of the game's create calls, and the game then
--- treated every control made that way as made by an addon (champion stars could not be dragged).
--- Nothing of the game is replaced or hooked any more, except the three exit calls below.
-
-------------------------------------------------------------------------------
 -- The one-minute line
-------------------------------------------------------------------------------
 
 local function Sample()
     local samples = S.samples
@@ -144,6 +121,7 @@ local function WatchFight(inCombat)
     EVENT_MANAGER:UnregisterForEvent(NAME .. "Fight", EVENT_COMBAT_EVENT)
     lastNews, busy = nil, false
     if not inCombat then return end
+    -- check-ok event-no-filter: it counts every fight event, so it takes them all, only while in a fight
     EVENT_MANAGER:RegisterForEvent(NAME .. "Fight", EVENT_COMBAT_EVENT, OnFightEvent)
     StartCount(GetGameTimeMilliseconds())
 end
@@ -151,7 +129,7 @@ end
 local function FinishFreeze()
     caughtUp.entry.caught = fightEvents - caughtUp.from
     caughtUp = nil
-    if GetTimeStamp() - (S.saveAsked or 0) >= 5 then Save() end
+    if GetTimeStamp() - (S.saveAsked or 0) >= SAVE_GAP_S then Save() end
 end
 
 local function NoteFreeze(kind, ms, now, mb)
@@ -201,19 +179,32 @@ local function LastFreezeText()
         #S.freezes, os.date("%H:%M:%S", last.t), tostring(math.floor(last.ms / 100) / 10), what)
 end
 
-------------------------------------------------------------------------------
 -- /crashrec: is it running
-------------------------------------------------------------------------------
-
-local function Slash()
-    d(string.format("Crash Recorder %s. This session: %d minute lines, %d trail entries, %d Lua errors. Last moved or clicked %d seconds ago.",
-        VERSION, #S.samples, #S.trail, #S.errors, GetTimeStamp() - (S.lastActive or S.start)))
-    d(LastFreezeText())
+local function Say(text)
+    CHAT_ROUTER:AddSystemMessage(text)
 end
 
-------------------------------------------------------------------------------
+local function Slash()
+    Say(string.format("Crash Recorder %s. This session: %d minute lines, %d trail entries, %d Lua errors. "
+        .. "Last moved or clicked %d seconds ago.",
+        VERSION, #S.samples, #S.trail, #S.errors, GetTimeStamp() - (S.lastActive or S.start)))
+    Say(LastFreezeText())
+end
+
 -- Start
-------------------------------------------------------------------------------
+
+local function CleanEnd(how)
+    S.ended = how
+    Trail(how)
+    Save()
+end
+
+local function CancelledEnd()
+    if S.ended ~= "logout" and S.ended ~= "quit" then return end
+    S.ended = nil
+    Trail("logout cancelled")
+    Save()
+end
 
 local function Listen()
     local EM = EVENT_MANAGER
@@ -265,24 +256,25 @@ local function Listen()
         REGISTER_FILTER_INVENTORY_UPDATE_REASON, INVENTORY_UPDATE_REASON_DEFAULT)
     EM:RegisterForEvent(NAME, EVENT_LUA_ERROR, function(_, text)
         local errors = S.errors
-        if #errors < KEEP_ERRORS then errors[#errors + 1] = { t = GetTimeStamp(), text = string.sub(tostring(text), 1, 400) } end
+        if #errors < KEEP_ERRORS then
+            errors[#errors + 1] = { t = GetTimeStamp(), text = string.sub(tostring(text), 1, 400) }
+        end
         Trail("Lua error", string.sub(tostring(text), 1, 80))
-        -- 2026.12.21.01: an error that repeats every frame asked for a save every frame.
         local now = GetTimeStamp()
-        if now - (S.saveAsked or 0) >= 5 then Save() end
+        if now - (S.saveAsked or 0) >= SAVE_GAP_S then Save() end
     end)
     SCENE_MANAGER:RegisterCallback("SceneStateChanged", function(scene, _, newState)
         if newState == SCENE_SHOWN then Trail("window", scene:GetName()) end
     end)
-    -- A logout, quit or reload is a clean end; anything else that ends a session is not.
-    -- 2026.12.23.01: these run after the game's own function (SecurePostHook), so an error here
-    -- can never keep you from logging out. ReloadUI stays in front: whether addon code still runs
-    -- after that call is not known.
-    SecurePostHook("Logout", function() S.ended = "logout" Trail("logout") Save() end)
-    SecurePostHook("Quit", function() S.ended = "quit" Trail("quit") Save() end)
-    -- 2026.12.21.01: a cancelled logout or quit is no longer a clean end.
-    SecurePostHook("CancelLogout", function() if S.ended == "logout" or S.ended == "quit" then S.ended = nil Trail("logout cancelled") Save() end end)
-    ZO_PreHook("ReloadUI", function() S.ended = "reload" Trail("reload") end)
+    -- A logout, quit or reload is a clean end. Post hooks, so an error here never blocks a logout;
+    -- ReloadUI stays a pre hook, as addon code may not run after it.
+    SecurePostHook("Logout", function() CleanEnd("logout") end)
+    SecurePostHook("Quit", function() CleanEnd("quit") end)
+    SecurePostHook("CancelLogout", CancelledEnd)
+    ZO_PreHook("ReloadUI", function()
+        S.ended = "reload"
+        Trail("reload")
+    end)
     EM:RegisterForEvent(NAME, EVENT_GLOBAL_MOUSE_DOWN, Active)
     EM:RegisterForEvent(NAME, EVENT_NEW_MOVEMENT_IN_UI_MODE, Active)
     EM:RegisterForUpdate(NAME .. "Active", ACTIVE_MS, LookForMovement)
@@ -291,7 +283,7 @@ local function Listen()
 end
 
 local function Start()
-    FurysCrashRecorder_SV = FurysCrashRecorder_SV or {}
+    FurysCrashRecorder_SV = FurysCrashRecorder_SV or {}   -- check-ok saved-data-servers: one record for the whole PC
     SV = FurysCrashRecorder_SV
     SV.sessions = SV.sessions or {}
     SV.hooks = nil
@@ -305,8 +297,7 @@ local function Start()
         samples = {}, trail = {}, errors = {}, freezes = {},
     }
     sessions[#sessions + 1] = S
-    -- 2026.12.23.01: a session that looks like a crash is not pushed out by six ordinary logins
-    -- any more. The newest KEEP_CRASHES of them stay on top of the newest KEEP_SESSIONS others.
+    -- Crash-like sessions are kept apart, so ordinary logins don't push them out.
     local crashes, others = 0, 0
     for i = #sessions, 1, -1 do
         local session = sessions[i]
@@ -322,11 +313,11 @@ local function Start()
     SLASH_COMMANDS["/crashrec"] = Slash
     if before and not before.ended then
         S.afterUnclean = true
-        -- 2026.12.13.01: crash or AFK timeout, from how long you had been still at its last save.
-        -- 2026.12.23.01: says where the record really ends instead of "its last minutes are saved"
+        -- Crash or AFK timeout, from how long you had been still at its last save.
         local lastLine = before.samples and before.samples[#before.samples]
         local lastTrail = before.trail and before.trail[#before.trail]
-        local endsAt = math.max(before.saveAsked or 0, lastLine and lastLine.t or 0, lastTrail and lastTrail.t or 0, before.start or 0)
+        local endsAt = math.max(before.saveAsked or 0, lastLine and lastLine.t or 0, lastTrail and lastTrail.t or 0,
+            before.start or 0)
         local ends = string.format(" The record ends at %s.", os.date("%H:%M", endsAt))
         local text = "Crash Recorder: the session before this one did not end with a logout, quit or reload." .. ends
         if before.lastActive then
@@ -338,22 +329,23 @@ local function Start()
                 still = before.longStill
             end
             before.stillAtEnd = still
-            -- 2026.12.16.01: the record holds a loading screen newer than the recorder's last save
-            -- request, so the game wrote the file itself while closing the session in an orderly
-            -- way. A crash to desktop does not do that: the game sent you out (timeout, disconnect).
+            -- A loading screen newer than the last save asked: the game closed the session itself.
             local orderly = before.loading and before.loading > (before.saveAsked or 0)
             if still >= AFK_S then
                 before.endGuess = "afk"
-                text = string.format("Crash Recorder: the session before this one ended without a logout, quit or reload, but you had not moved or clicked for %d minutes. That looks like an AFK timeout, not a crash.", math.floor(still / 60))
+                text = string.format("Crash Recorder: the session before this one ended without a logout, quit or reload, but you " ..
+                    "had not moved or clicked for %d minutes. That looks like an AFK timeout, not a crash.", math.floor(still / 60))
             elseif orderly then
                 before.endGuess = "closed"
-                text = "Crash Recorder: the session before this one ended without a logout, quit or reload, but the game closed it in an orderly way. That looks like a disconnect or a kick to the login screen, not a crash."
+                text = "Crash Recorder: the session before this one ended without a logout, quit or reload, but the game closed it " ..
+                    "in an orderly way. That looks like a disconnect or a kick to the login screen, not a crash."
             else
                 before.endGuess = "crash"
-                text = "Crash Recorder: the session before this one ended without a logout, quit or reload while you were playing. That looks like a crash." .. ends .. " What happened after that was not written to disk."
+                text = "Crash Recorder: the session before this one ended without a logout, quit or reload while you were playing. " ..
+                    "That looks like a crash." .. ends .. " What happened after that was not written to disk."
             end
         end
-        zo_callLater(function() d("|cFFC857" .. text .. "|r") end, 8000)
+        zo_callLater(function() Say(NOTICE:Colorize(text)) end, NOTICE_DELAY_MS)
     end
 end
 
