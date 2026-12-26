@@ -1,5 +1,7 @@
 # Fury's Crash Recorder
 
+**Retired.** This addon is now part of [Fury's Quality of Life](https://github.com/AlbertHoffpauir/Fury-s-Quality-of-Life): its Addon checker does the same job. This repository stays as history and gets no more updates.
+
 This addon's code was written with the assistance of an AI coding assistant (Claude by Anthropic), working from my designs and instructions. I test it in game on my own characters.
 
 A small flight recorder for The Elder Scrolls Online. I wrote it as a test tool while hunting game crashes.
